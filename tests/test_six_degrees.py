@@ -5,7 +5,7 @@ import urllib.error
 import urllib.parse
 from unittest import mock
 import tkinter as tk
-from games.six_degrees import SixDegreesGame, FALLBACK_GRAPH, WikipediaUnavailable, fetch_opening_links
+from games.six_degrees import SixDegreesGame, FALLBACK_GRAPH, WikipediaUnavailable, fetch_opening_links, strip_non_prose
 from main import GameLauncher
 
 
@@ -39,6 +39,7 @@ class TestSixDegreesGame(unittest.TestCase):
 
     def tearDown(self):
         self.game.destroy()
+        self.root.update_idletasks()
         self.root.destroy()
 
     def test_initialization(self):
@@ -74,6 +75,7 @@ class TestSixDegreesGame(unittest.TestCase):
         self.assertIn("Chain Length: 1 / Max: 6", self.game.chain_count_label.cget("text"))
 
     def test_undo_step_decrements_attempts(self):
+        self.game.target_page = "Earth"  # A random target could end the game before Undo
         self.game.chain = ["Python (programming language)", "Guido van Rossum"]
         self.game.attempts_used = 1
         self.game.update_game_state()
@@ -201,6 +203,91 @@ class TestSixDegreesGame(unittest.TestCase):
             start, target = self.game.generate_game_pair()
             self.assertNotEqual(start.lower(), target.lower())
 
+    def test_non_numeric_settings_are_rejected(self):
+        self.game.chain_length_var.set("abc")
+        self.game.apply_settings_and_reset()
+        self.assertEqual(self.game.chain_length, 6)
+        self.assertIn("whole numbers", self.game.notice_label.cget("text"))
+
+    def test_empty_setting_is_rejected(self):
+        self.game.attempts_spin.delete(0, tk.END)
+        self.game.apply_settings_and_reset()
+        self.assertEqual(self.game.max_attempts, 6)
+        self.assertIn("whole numbers", self.game.notice_label.cget("text"))
+
+    def test_settings_boxes_only_accept_digits(self):
+        self.game.chain_spin.delete(0, tk.END)
+        self.game.chain_spin.insert(0, "abc")
+        self.assertEqual(self.game.chain_spin.get(), "")
+        self.game.chain_spin.insert(0, "4")
+        self.assertEqual(self.game.chain_spin.get(), "4")
+
+    def test_out_of_range_settings_are_rejected(self):
+        for chain_length, max_attempts, message in ((99, 6, "Chain length"), (1, 6, "Chain length"),
+                                                    (6, 0, "Max attempts"), (6, 21, "Max attempts")):
+            self.game.chain_length_var.set(chain_length)
+            self.game.max_attempts_var.set(max_attempts)
+            self.game.apply_settings_and_reset()
+            self.assertEqual((self.game.chain_length, self.game.max_attempts), (6, 6))
+            self.assertFalse(self.game.game_over)
+            self.assertIn(message, self.game.notice_label.cget("text"))
+
+    def test_valid_settings_are_applied(self):
+        self.game.chain_length_var.set(3)
+        self.game.max_attempts_var.set(4)
+        self.game.apply_settings_and_reset()
+        self.assertEqual((self.game.chain_length, self.game.max_attempts), (3, 4))
+        self.assertEqual(self.game.notice_label.cget("text"), "")
+
+    def test_status_colour_resets_on_new_game(self):
+        default_colour = self.game.status_label.cget("fg")
+        self.play_route("Guido van Rossum")
+        self.select_link(self.game, "Guido van Rossum")
+        self.game.follow_selected_link()
+        self.assertNotEqual(self.game.status_label.cget("fg"), default_colour)
+
+        self.game.reset_game()
+        self.assertEqual(self.game.status_label.cget("fg"), default_colour)
+
+
+class TestOpeningLinkParsing(unittest.TestCase):
+    def links_from(self, wikitext):
+        page = {"title": "Page", "revisions": [{"*": wikitext}]}
+        body = json.dumps({"query": {"pages": {"1": page}}}).encode("utf-8")
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(body)):
+            return fetch_opening_links("Page")[1]
+
+    def test_infobox_links_are_ignored(self):
+        wikitext = "{{Infobox star\n| class = [[Apparent magnitude]]\n| note = {{nowrap|[[NASA]]}}\n}}\nPage is a [[Star]]."
+        self.assertEqual(self.links_from(wikitext), ["Star"])
+
+    def test_hatnotes_refs_tables_and_comments_are_ignored(self):
+        wikitext = (
+            "{{About|the star|others|[[Sun (disambiguation)]]}}\n"
+            "<!-- [[Hidden]] -->\n"
+            "{| class=\"wikitable\"\n| [[In table]]\n|}\n"
+            "A [[Star]].<ref name=\"a\">[[In ref]]</ref><ref name=\"b\" /> A [[Planet]]."
+        )
+        self.assertEqual(self.links_from(wikitext), ["Star", "Planet"])
+
+    def test_image_captions_are_ignored(self):
+        wikitext = "[[File:Sun.png|thumb|The [[Photosphere]] of the [[Sun]]]] A [[Star]]."
+        self.assertEqual(self.links_from(wikitext), ["Star"])
+
+    def test_links_after_first_heading_are_ignored(self):
+        wikitext = "A [[Star]].\n\n==History==\nA [[Comet]]."
+        self.assertEqual(self.links_from(wikitext), ["Star"])
+
+    def test_equals_signs_in_prose_do_not_end_the_intro(self):
+        wikitext = "Where x == y, a [[Star]] is seen.\n==History==\n"
+        self.assertEqual(self.links_from(wikitext), ["Star"])
+
+    def test_piped_links_use_the_target_page(self):
+        self.assertEqual(self.links_from("A [[Star|bright thing]]."), ["Star"])
+
+    def test_unclosed_template_does_not_hang(self):
+        self.assertIn("[[Star]]", strip_non_prose("{{Broken [[Star]]"))
+
 
 class TestSixDegreesOnline(unittest.TestCase):
     """Live-mode behaviour, using a fake Wikipedia rather than the real site."""
@@ -225,6 +312,7 @@ class TestSixDegreesOnline(unittest.TestCase):
 
     def tearDown(self):
         self.urlopen.stop()
+        self.root.update_idletasks()
         self.root.destroy()
 
     def start(self, start, target):
@@ -267,6 +355,20 @@ class TestSixDegreesOnline(unittest.TestCase):
         self.follow("Nowhere page")
         self.assertTrue(self.game.game_over)
         self.assertEqual(self.game.notice_label.cget("text"), "")
+
+    def test_random_start_skips_pages_without_links(self):
+        # "Nowhere page" doesn't exist on the fake Wikipedia, so it must never be the start
+        seeds = {"Nowhere page": [], "Earth": []}
+        with mock.patch("games.six_degrees.FALLBACK_GRAPH", seeds):
+            for _ in range(20):
+                self.game.reset_game()
+                self.assertEqual(self.game.start_page, "Earth")
+                self.assertTrue(self.game.current_links)
+
+    def test_start_page_without_links_suggests_new_game(self):
+        self.start("Nowhere page", "Earth")
+        self.assertIn("Start a new game", self.game.notice_label.cget("text"))
+        self.assertNotIn("Undo", self.game.notice_label.cget("text"))
 
     def test_fetch_raises_when_rate_limited(self):
         self.mock_urlopen.side_effect = rate_limited
@@ -352,6 +454,7 @@ class TestSixDegreesLayout(unittest.TestCase):
                 self.assertLessEqual(widget.winfo_rootx() + widget.winfo_width(), right_edge, widget)
                 self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(), bottom_edge, widget)
         finally:
+            app.update_idletasks()
             app.destroy()
 
 

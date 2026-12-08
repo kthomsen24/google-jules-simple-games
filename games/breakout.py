@@ -233,7 +233,13 @@ class BreakoutGame(tk.Frame):
                 brick["active"] = False
                 self.score += brick["points"]
                 self.score_label.config(text=f"Score: {self.score}")
-                self.ball_dy = -self.ball_dy
+                # Use where the ball came from to tell a side hit from a top or bottom hit
+                overlapped_x = self.ball_x + BALL_RADIUS > bx1 and self.ball_x - BALL_RADIUS < bx2
+                overlapped_y = self.ball_y + BALL_RADIUS > by1 and self.ball_y - BALL_RADIUS < by2
+                if overlapped_y and not overlapped_x:
+                    self.ball_dx = -self.ball_dx
+                else:
+                    self.ball_dy = -self.ball_dy
                 break
 
         # Check win condition

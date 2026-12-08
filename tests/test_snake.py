@@ -13,6 +13,7 @@ class TestSnakeGame(unittest.TestCase):
         if self.game.timer_id:
             self.game.after_cancel(self.game.timer_id)
         self.game.destroy()
+        self.root.update_idletasks()
         self.root.destroy()
 
     def test_initialization(self):
@@ -76,6 +77,56 @@ class TestSnakeGame(unittest.TestCase):
         self.assertFalse(self.game.game_over)
         self.assertEqual(self.game.score, 0)
         self.assertEqual(len(self.game.snake), 3)
+
+    def stop_timer(self):
+        self.game.after_cancel(self.game.timer_id)
+        self.game.timer_id = None
+
+    def test_can_move_into_cell_the_tail_is_leaving(self):
+        self.stop_timer()
+        self.game.snake = [(5, 5), (5, 6), (6, 6), (6, 5)]
+        self.game.direction = self.game.next_direction = RIGHT
+        self.game.food = (0, 0)
+        self.game.update_state()
+        self.assertFalse(self.game.game_over)
+        self.assertEqual(self.game.snake[0], (6, 5))
+
+    def test_hitting_body_other_than_tail_still_ends_game(self):
+        self.stop_timer()
+        self.game.snake = [(5, 5), (5, 6), (6, 6), (6, 5), (7, 5)]
+        self.game.direction = self.game.next_direction = RIGHT
+        self.game.food = (0, 0)
+        self.game.update_state()
+        self.assertTrue(self.game.game_over)
+        self.assertFalse(self.game.game_won)
+
+    def test_filling_the_board_wins(self):
+        self.stop_timer()
+        cells = []
+        for y in range(GRID_SIZE):
+            xs = range(GRID_SIZE) if y % 2 == 0 else range(GRID_SIZE - 1, -1, -1)
+            cells.extend((x, y) for x in xs)
+        # The head is beside the only empty cell, which holds the food
+        self.game.food = cells[0]
+        self.game.snake = cells[1:]
+        self.game.direction = self.game.next_direction = LEFT
+
+        self.game.update_state()
+        self.assertEqual(len(self.game.snake), GRID_SIZE * GRID_SIZE)
+        self.assertTrue(self.game.game_won)
+        self.assertTrue(self.game.game_over)
+
+        self.game.draw()
+        texts = [self.game.canvas.itemcget(item, "text") for item in self.game.canvas.find_all()
+                 if self.game.canvas.type(item) == "text"]
+        self.assertIn("YOU WIN!", texts)
+
+    def test_restart_clears_win(self):
+        self.stop_timer()
+        self.game.game_won = self.game.game_over = True
+        self.game.reset_game()
+        self.assertFalse(self.game.game_won)
+        self.assertFalse(self.game.game_over)
 
 
 if __name__ == "__main__":

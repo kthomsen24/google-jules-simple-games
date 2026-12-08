@@ -3,7 +3,11 @@ import random
 import time
 import tkinter as tk
 from tkinter import messagebox
-from games.wordle_dictionary import ANSWER_WORDS, VALID_GUESSES
+
+try:
+    from games.wordle_dictionary import ANSWER_WORDS, VALID_GUESSES
+except ModuleNotFoundError:  # Run directly as a script: python games/wordle.py
+    from wordle_dictionary import ANSWER_WORDS, VALID_GUESSES
 
 # Default game parameters
 DEFAULT_WORD_LENGTH = 5
@@ -115,12 +119,16 @@ class WordleGame(tk.Frame):
         )
         length_label.pack(side=tk.LEFT, padx=(15, 5))
 
+        digits_only = (self.register(lambda text: text == "" or text.isdigit()), "%P")
+
         self.length_var = tk.IntVar(value=self.word_length)
         self.length_spin = tk.Spinbox(
             self.custom_frame,
             from_=4,
             to=10,
             textvariable=self.length_var,
+            validate="key",
+            validatecommand=digits_only,
             width=3,
             font=("Helvetica", 10),
             command=self.apply_custom_settings,
@@ -142,6 +150,8 @@ class WordleGame(tk.Frame):
             from_=1,
             to=10,
             textvariable=self.attempts_var,
+            validate="key",
+            validatecommand=digits_only,
             width=3,
             font=("Helvetica", 10),
             command=self.apply_custom_settings,
@@ -213,25 +223,31 @@ class WordleGame(tk.Frame):
         try:
             length = int(self.length_var.get())
             attempts = int(self.attempts_var.get())
-            if not (4 <= length <= 10):
-                msg = f"Invalid Word Length ({length})! Only English words of 4 to 10 letters are supported."
-                self.msg_banner.config(text=msg, fg="#e74c3c")
-                if self.show_dialogs:
-                    messagebox.showerror("Invalid Word Length", msg)
-                return
-            if not (1 <= attempts <= 10):
-                msg = "Max attempts must be between 1 and 10."
-                self.msg_banner.config(text=msg, fg="#e74c3c")
-                if self.show_dialogs:
-                    messagebox.showerror("Invalid Attempts", msg)
-                return
+        except (ValueError, tk.TclError):
+            msg = "Word length and max attempts must be whole numbers."
+            self.msg_banner.config(text=msg, fg="#e74c3c")
+            if self.show_dialogs:
+                messagebox.showerror("Invalid Settings", msg)
+            return
 
-            self.msg_banner.config(text="")
-            self.word_length = length
-            self.max_attempts = attempts
-            self.reset_game()
-        except ValueError:
-            pass
+        if not (4 <= length <= 10):
+            msg = f"Invalid Word Length ({length})! Only English words of 4 to 10 letters are supported."
+            self.msg_banner.config(text=msg, fg="#e74c3c")
+            if self.show_dialogs:
+                messagebox.showerror("Invalid Word Length", msg)
+            return
+        if not (1 <= attempts <= 10):
+            msg = "Max attempts must be between 1 and 10."
+            self.msg_banner.config(text=msg, fg="#e74c3c")
+            if self.show_dialogs:
+                messagebox.showerror("Invalid Attempts", msg)
+            return
+
+        self.msg_banner.config(text="")
+        self.word_length = length
+        self.max_attempts = attempts
+        self.focus_set()  # Send typing back to the guess
+        self.reset_game()
 
     def select_secret_word(self):
         candidates = ANSWER_WORDS[self.word_length]
@@ -301,6 +317,8 @@ class WordleGame(tk.Frame):
         if self.game_over or row != len(self.attempts):
             return
 
+        self.focus_set()
+
         if self.selected_slot == slot:
             self.selected_slot = None
         else:
@@ -336,13 +354,23 @@ class WordleGame(tk.Frame):
                     bd=1,
                     padx=6 if len(key) > 1 else 10,
                     pady=6,
-                    command=lambda k=key: self.process_input(k),
+                    command=lambda k=key: self.on_screen_key(k),
                 )
                 btn.pack(side=tk.LEFT, padx=2)
                 self.key_buttons[key] = btn
 
+    def on_screen_key(self, key):
+        self.focus_set()
+        self.process_input(key)
+
     def handle_keypress(self, event):
         if self.game_over:
+            return
+
+        in_settings = event.widget in (self.length_spin, self.attempts_spin)
+
+        # In a settings box, these keys edit the box rather than the guess
+        if in_settings and event.keysym in ("Return", "BackSpace", "Delete"):
             return
 
         if event.keysym == "Return":
@@ -352,6 +380,10 @@ class WordleGame(tk.Frame):
         elif event.char and event.char.isalpha():
             char = event.char.upper()
             if len(char) == 1 and "A" <= char <= "Z":
+                # The boxes only accept digits, so a letter means the player is
+                # back to guessing
+                if in_settings:
+                    self.focus_set()
                 self.process_input(char)
 
     def process_input(self, key):

@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 import unittest
+from unittest import mock
 import tkinter as tk
 from games.wordle import WordleGame, COLOR_CORRECT, COLOR_PRESENT, COLOR_ABSENT, COLOR_TEXT, COLOR_TEXT_MORE_INSTANCES, DEFAULT_WORD_LENGTH, DEFAULT_MAX_ATTEMPTS
 from games.wordle_dictionary import ANSWER_WORDS, VALID_GUESSES
@@ -13,6 +17,7 @@ class TestWordleGame(unittest.TestCase):
     def tearDown(self):
         self.game.unbind_events()
         self.game.destroy()
+        self.root.update_idletasks()
         self.root.destroy()
 
     def test_default_initialization(self):
@@ -157,6 +162,52 @@ class TestWordleGame(unittest.TestCase):
         self.game.process_input("ENTER")
         self.assertTrue(self.game.game_over)
         self.assertFalse(self.game.game_won)
+
+    def key_event(self, widget, keysym, char=""):
+        return mock.Mock(widget=widget, keysym=keysym, char=char)
+
+    def test_letters_typed_in_settings_box_go_to_guess_only(self):
+        self.game.handle_keypress(self.key_event(self.game.length_spin, "q", "q"))
+        self.assertEqual(self.game.current_guess, "Q")
+
+    def test_settings_box_edit_keys_do_not_touch_guess(self):
+        self.game.current_guess = "APP"
+        self.game.handle_keypress(self.key_event(self.game.attempts_spin, "BackSpace"))
+        self.game.handle_keypress(self.key_event(self.game.attempts_spin, "Return"))
+        self.assertEqual(self.game.current_guess, "APP")
+        self.assertEqual(self.game.attempts, [])
+
+    def test_backspace_outside_settings_still_edits_guess(self):
+        self.game.current_guess = "APP"
+        self.game.handle_keypress(self.key_event(self.root, "BackSpace"))
+        self.assertEqual(self.game.current_guess, "AP")
+
+    def test_settings_boxes_only_accept_digits(self):
+        self.game.length_spin.delete(0, tk.END)
+        self.game.length_spin.insert(0, "abc")
+        self.assertEqual(self.game.length_spin.get(), "")
+        self.game.length_spin.insert(0, "6")
+        self.assertEqual(self.game.length_spin.get(), "6")
+
+    def test_non_numeric_settings_are_rejected(self):
+        secret = self.game.secret_word
+        self.game.length_var.set("abc")
+        self.game.apply_custom_settings()
+        self.assertEqual(self.game.word_length, DEFAULT_WORD_LENGTH)
+        self.assertEqual(self.game.secret_word, secret)
+        self.assertIn("whole numbers", self.game.msg_banner.cget("text"))
+
+    def test_empty_setting_is_rejected(self):
+        self.game.attempts_spin.delete(0, tk.END)
+        self.game.apply_custom_settings()
+        self.assertEqual(self.game.max_attempts, DEFAULT_MAX_ATTEMPTS)
+        self.assertIn("whole numbers", self.game.msg_banner.cget("text"))
+
+    def test_module_imports_when_run_as_a_script(self):
+        # Running games/wordle.py directly puts games/ on the path instead of the repo root
+        games_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "games")
+        env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+        subprocess.run([sys.executable, "-c", "import wordle"], cwd=games_dir, check=True, env=env)
 
     def test_common_word_accepted_as_guess(self):
         self.game.secret_word = "APPLE"

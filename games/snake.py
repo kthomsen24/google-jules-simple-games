@@ -23,6 +23,7 @@ class SnakeGame(tk.Frame):
         self.direction = RIGHT
         self.next_direction = RIGHT
         self.game_over = False
+        self.game_won = False
         self.running = False
         self.timer_id = None
 
@@ -130,6 +131,7 @@ class SnakeGame(tk.Frame):
         self.direction = RIGHT
         self.next_direction = RIGHT
         self.game_over = False
+        self.game_won = False
         self.snake = [(5, 5), (4, 5), (3, 5)]
         self.spawn_food()
         self.start_game()
@@ -158,8 +160,9 @@ class SnakeGame(tk.Frame):
             self.game_over = True
             return
 
-        # Check collision with self
-        if new_head in self.snake:
+        # Check collision with self. The tail moves away this tick, and food is
+        # never on the snake, so the tail's cell is always safe to enter.
+        if new_head in self.snake[:-1]:
             self.game_over = True
             return
 
@@ -170,6 +173,9 @@ class SnakeGame(tk.Frame):
             self.score += 10
             self.score_label.config(text=f"Score: {self.score}")
             self.spawn_food()
+            if self.food is None:  # The snake fills the whole board
+                self.game_won = True
+                self.game_over = True
         else:
             self.snake.pop()
 
@@ -209,8 +215,8 @@ class SnakeGame(tk.Frame):
             self.canvas.create_text(
                 WIDTH // 2,
                 HEIGHT // 2 - 10,
-                text="GAME OVER",
-                fill="#e74c3c",
+                text="YOU WIN!" if self.game_won else "GAME OVER",
+                fill="#2ecc71" if self.game_won else "#e74c3c",
                 font=("Helvetica", 22, "bold"),
             )
             self.canvas.create_text(
