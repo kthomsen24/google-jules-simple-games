@@ -6,6 +6,10 @@ from tkinter import messagebox, simpledialog, ttk
 import urllib.parse
 import urllib.request
 
+USER_AGENT = "SixDegreesOfWikipedia/1.0 (https://github.com/kthomsen24/google-jules-simple-games)"
+
+OFFLINE_NOTICE = "⚠ Wikipedia is unavailable, so this game uses built-in offline links. Try New Game to reconnect."
+
 # Offline fallback graph for offline testing and fast deterministic fallback
 FALLBACK_GRAPH = {
     "Python (programming language)": ["Guido van Rossum", "Linux", "C (programming language)", "JavaScript", "FreeBSD"],
@@ -33,41 +37,50 @@ FALLBACK_GRAPH = {
 }
 
 
+class WikipediaUnavailable(Exception):
+    """Wikipedia could not be reached or refused the request (e.g. HTTP 429)."""
+
+
 def fetch_opening_links(title, use_network=True):
     """
     Fetches the opening text Wikipedia links for a given title.
-    Falls back to offline graph if network fails or network is disabled.
+
+    With use_network=True the result is always real Wikipedia data: a page that
+    is missing or has no links returns (title, []), and WikipediaUnavailable is
+    raised if the request fails. With use_network=False the built-in offline
+    graph is used instead.
     """
     if use_network:
         try:
             url = f"https://en.wikipedia.org/w/api.php?action=query&titles={urllib.parse.quote(title)}&prop=revisions&rvprop=content&format=json&redirects=1"
-            req = urllib.request.Request(url, headers={"User-Agent": "SixDegreesOfWikipedia/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(req, timeout=4) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-                pages = data.get("query", {}).get("pages", {})
-                page = list(pages.values())[0]
-                if "missing" not in page and "revisions" in page:
-                    actual_title = page.get("title", title)
-                    wikitext = page["revisions"][0]["*"]
-                    intro = re.split(r"==|__TOC__", wikitext)[0]
-                    raw_links = re.findall(r"\[\[([^\]\|#]+)(?:\|[^\]]+)?\]\]", intro)
-                    filtered = []
-                    ignore_namespaces = [
-                        "Category", "File", "Image", "Help", "Special",
-                        "Wikipedia", "Template", "Portal", "Draft", "User", "Talk"
-                    ]
-                    for l in raw_links:
-                        l_str = l.strip()
-                        if l_str and not any(l_str.startswith(ns + ":") for ns in ignore_namespaces):
-                            l_norm = l_str[0].upper() + l_str[1:]
-                            if l_norm not in filtered and l_norm != actual_title:
-                                filtered.append(l_norm)
-                    if filtered:
-                        return actual_title, filtered
-        except Exception:
-            pass
+            page = list(data["query"]["pages"].values())[0]
+        except Exception as exc:
+            raise WikipediaUnavailable(str(exc)) from exc
 
-    # Fallback graph lookup
+        actual_title = page.get("title", title)
+        if "missing" in page or "revisions" not in page:
+            return actual_title, []
+
+        wikitext = page["revisions"][0]["*"]
+        intro = re.split(r"==|__TOC__", wikitext)[0]
+        raw_links = re.findall(r"\[\[([^\]\|#]+)(?:\|[^\]]+)?\]\]", intro)
+        filtered = []
+        ignore_namespaces = [
+            "Category", "File", "Image", "Help", "Special",
+            "Wikipedia", "Template", "Portal", "Draft", "User", "Talk"
+        ]
+        for l in raw_links:
+            l_str = l.strip()
+            if l_str and not any(l_str.startswith(ns + ":") for ns in ignore_namespaces):
+                l_norm = l_str[0].upper() + l_str[1:]
+                if l_norm not in filtered and l_norm != actual_title:
+                    filtered.append(l_norm)
+        return actual_title, filtered
+
+    # Offline graph lookup
     norm_title = title[0].upper() + title[1:] if title else title
     if norm_title in FALLBACK_GRAPH:
         return norm_title, list(FALLBACK_GRAPH[norm_title])
@@ -105,6 +118,11 @@ class SixDegreesGame(tk.Frame):
         self.current_links = []
         self.game_over = False
         self.game_won = False
+
+        # Whether the current game uses live Wikipedia data (re-tried each new game)
+        self.network_active = use_network
+        # Avoids repeat requests and keeps offline links stable on revisits
+        self.links_cache = {}
 
         self.setup_ui()
         self.reset_game()
@@ -206,7 +224,7 @@ class SixDegreesGame(tk.Frame):
             activeforeground="#ecf0f1",
             font=("Helvetica", 9),
         )
-        self.infinite_cb.grid(row=0, column=5, sticky="w", padx=5)
+        self.infinite_cb.grid(row=1, column=3, columnspan=2, sticky="e", pady=(6, 0))
 
         self.apply_cfg_btn = tk.Button(
             self.config_frame,
@@ -218,7 +236,7 @@ class SixDegreesGame(tk.Frame):
             relief=tk.FLAT,
             padx=6,
         )
-        self.apply_cfg_btn.grid(row=0, column=6, padx=(15, 5))
+        self.apply_cfg_btn.grid(row=1, column=0, sticky="w", padx=5, pady=(6, 0))
 
         # Target Objective Banner
         self.objective_frame = tk.Frame(self, bg="#1a252f", pady=5)
@@ -234,6 +252,17 @@ class SixDegreesGame(tk.Frame):
             justify=tk.CENTER,
         )
         self.target_label.pack()
+
+        self.notice_label = tk.Label(
+            self.objective_frame,
+            text="",
+            font=("Helvetica", 9, "bold"),
+            fg="#e67e22",
+            bg="#1a252f",
+            wraplength=500,
+            justify=tk.CENTER,
+        )
+        self.notice_label.pack()
 
         # Chain Progress Display
         self.chain_frame = tk.LabelFrame(
@@ -385,6 +414,13 @@ class SixDegreesGame(tk.Frame):
         except ValueError:
             pass
 
+    def get_links(self, title):
+        """Returns (actual_title, links), raising WikipediaUnavailable if a live lookup fails."""
+        key = (self.network_active, title)
+        if key not in self.links_cache:
+            self.links_cache[key] = fetch_opening_links(title, use_network=self.network_active)
+        return self.links_cache[key]
+
     def generate_game_pair(self):
         if not self.random_start and self.show_dialogs:
             prompt_title = simpledialog.askstring("Start Page", "Enter a starting Wikipedia page title:", parent=self)
@@ -398,31 +434,35 @@ class SixDegreesGame(tk.Frame):
             seed_pages = list(FALLBACK_GRAPH.keys())
             start = random.choice(seed_pages)
 
-        curr_title, curr_links = fetch_opening_links(start, use_network=self.use_network)
-        if not curr_title:
-            curr_title = start
-            curr_links = list(FALLBACK_GRAPH.get("Python (programming language)", []))
+        self.network_active = self.use_network
+        try:
+            return self.walk_to_target(start)
+        except WikipediaUnavailable:
+            # Never mix live and offline pages: play this whole game offline
+            self.network_active = False
+            return self.walk_to_target(start)
+
+    def walk_to_target(self, start):
+        curr_title, links = self.get_links(start)
 
         # Perform random walk up to chain_length steps to pick a target page
-        visited_path = [curr_title]
         current = curr_title
-        links = curr_links
 
         for _ in range(min(self.chain_length, 6)):
             if not links:
                 break
             next_page = random.choice(links)
-            visited_path.append(next_page)
-            t_title, t_links = fetch_opening_links(next_page, use_network=self.use_network)
-            if t_title and t_links:
+            t_title, t_links = self.get_links(next_page)
+            # Dead ends (including pages that don't exist) make poor targets
+            if t_links:
                 current = t_title
                 links = t_links
-            else:
-                current = next_page
-                links = list(FALLBACK_GRAPH.get(next_page, []))
 
-        target = current if current != curr_title else (links[0] if links else "Earth")
-        return curr_title, target
+        if current != curr_title:
+            return curr_title, current
+        if links:
+            return curr_title, self.get_links(links[0])[0]
+        return curr_title, "Earth"
 
     def reset_game(self):
         self.game_over = False
@@ -436,7 +476,17 @@ class SixDegreesGame(tk.Frame):
 
     def update_game_state(self):
         curr_page = self.chain[-1]
-        actual_title, self.current_links = fetch_opening_links(curr_page, use_network=self.use_network)
+        base_notice = OFFLINE_NOTICE if self.use_network and not self.network_active else ""
+        notice = base_notice
+        try:
+            actual_title, self.current_links = self.get_links(curr_page)
+        except WikipediaUnavailable:
+            actual_title, self.current_links = curr_page, []
+            notice = f"⚠ Couldn't load '{curr_page}' from Wikipedia. Use Undo to go back and try again."
+        else:
+            if not self.current_links:
+                notice = f"'{curr_page}' has no opening links. Use Undo to try another route."
+        self.notice_label.config(text=notice)
 
         # Update labels
         attempts_str = "Unlimited" if self.infinite_attempts else f"{self.attempts_used}/{self.max_attempts}"
@@ -454,16 +504,27 @@ class SixDegreesGame(tk.Frame):
 
         self.update_listbox_display()
 
-        # Check Win / Loss condition
-        if curr_page.lower() == self.target_page.lower():
+        # Check Win / Loss condition. The link text may be a redirect, so also
+        # compare the title of the page it actually leads to.
+        target = self.target_page.lower()
+        if target in (curr_page.lower(), actual_title.lower()):
             self.game_won = True
             self.game_over = True
+            self.notice_label.config(text=base_notice)
             self.status_label.config(text="🎉 YOU WIN! Target Reached!", fg="#2ecc71")
             if self.show_dialogs:
                 messagebox.showinfo("Victory!", f"Congratulations! You connected to '{self.target_page}' in {len(self.chain) - 1} steps!")
         elif not self.infinite_attempts and self.attempts_used >= self.max_attempts:
             self.game_over = True
+            self.notice_label.config(text=base_notice)
             self.status_label.config(text="❌ Game Over! Max Attempts Reached.", fg="#e74c3c")
+        elif not self.infinite_attempts and current_chain_len >= self.chain_length:
+            self.game_over = True
+            self.notice_label.config(text=base_notice)
+            self.status_label.config(text="❌ Game Over! Max Chain Length Reached.", fg="#e74c3c")
+        elif current_chain_len >= self.chain_length:
+            # Unlimited attempts: the route is still capped, but Undo stays available
+            self.notice_label.config(text="Max chain length reached. Use Undo to try another route.")
 
     def update_listbox_display(self):
         links_to_show = list(self.current_links)
@@ -477,7 +538,7 @@ class SixDegreesGame(tk.Frame):
             self.links_listbox.insert(tk.END, link)
 
     def follow_selected_link(self):
-        if self.game_over:
+        if self.game_over or len(self.chain) - 1 >= self.chain_length:
             return
 
         sel = self.links_listbox.curselection()
@@ -485,6 +546,16 @@ class SixDegreesGame(tk.Frame):
             return
 
         chosen_link = self.links_listbox.get(sel[0])
+
+        # Load the page first so a failed request doesn't cost the player a move
+        try:
+            self.get_links(chosen_link)
+        except WikipediaUnavailable:
+            self.notice_label.config(
+                text=f"⚠ Couldn't reach Wikipedia to load '{chosen_link}'. This move wasn't counted, so try again."
+            )
+            return
+
         self.attempts_used += 1
         self.chain.append(chosen_link)
         self.update_game_state()
