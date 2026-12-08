@@ -37,6 +37,38 @@ FALLBACK_GRAPH = {
 }
 
 
+def strip_non_prose(wikitext):
+    """Removes infoboxes, hatnotes, tables, references, comments and images from wikitext."""
+    text = re.sub(r"<!--.*?-->", "", wikitext, flags=re.DOTALL)
+    text = re.sub(r"<ref[^>]*/>|<ref.*?</ref>", "", text, flags=re.DOTALL)
+
+    # Templates can nest, so remove the innermost ones until none are left
+    previous = None
+    while text != previous:
+        previous = text
+        text = re.sub(r"\{\{[^{}]*\}\}", "", text)
+    text = re.sub(r"\{\|.*?\|\}", "", text, flags=re.DOTALL)
+
+    # Image captions can contain links, so match brackets to find where each image ends
+    while True:
+        match = re.search(r"\[\[(?:File|Image):", text, flags=re.IGNORECASE)
+        if not match:
+            return text
+        depth, index = 0, match.start()
+        while index < len(text):
+            if text.startswith("[[", index):
+                depth += 1
+                index += 2
+            elif text.startswith("]]", index):
+                depth -= 1
+                index += 2
+                if depth == 0:
+                    break
+            else:
+                index += 1
+        text = text[:match.start()] + text[index:]
+
+
 class WikipediaUnavailable(Exception):
     """Wikipedia could not be reached or refused the request (e.g. HTTP 429)."""
 
@@ -65,7 +97,7 @@ def fetch_opening_links(title, use_network=True):
             return actual_title, []
 
         wikitext = page["revisions"][0]["*"]
-        intro = re.split(r"==|__TOC__", wikitext)[0]
+        intro = strip_non_prose(re.split(r"^==|__TOC__", wikitext, flags=re.MULTILINE)[0])
         raw_links = re.findall(r"\[\[([^\]\|#]+)(?:\|[^\]]+)?\]\]", intro)
         filtered = []
         ignore_namespaces = [
@@ -195,9 +227,12 @@ class SixDegreesGame(tk.Frame):
             self.config_frame, text="Chain Length:", bg="#243342", fg="#ecf0f1", font=("Helvetica", 9, "bold")
         ).grid(row=0, column=1, sticky="e", padx=(15, 2))
 
+        digits_only = (self.register(lambda text: text == "" or text.isdigit()), "%P")
+
         self.chain_length_var = tk.IntVar(value=6)
         self.chain_spin = tk.Spinbox(
-            self.config_frame, from_=2, to=10, width=3, textvariable=self.chain_length_var, font=("Helvetica", 9)
+            self.config_frame, from_=2, to=10, width=3, textvariable=self.chain_length_var, font=("Helvetica", 9),
+            validate="key", validatecommand=digits_only,
         )
         self.chain_spin.grid(row=0, column=2, sticky="w", padx=2)
 
@@ -208,7 +243,8 @@ class SixDegreesGame(tk.Frame):
 
         self.max_attempts_var = tk.IntVar(value=6)
         self.attempts_spin = tk.Spinbox(
-            self.config_frame, from_=1, to=20, width=3, textvariable=self.max_attempts_var, font=("Helvetica", 9)
+            self.config_frame, from_=1, to=20, width=3, textvariable=self.max_attempts_var, font=("Helvetica", 9),
+            validate="key", validatecommand=digits_only,
         )
         self.attempts_spin.grid(row=0, column=4, sticky="w", padx=2)
 
@@ -406,13 +442,28 @@ class SixDegreesGame(tk.Frame):
 
     def apply_settings_and_reset(self):
         try:
-            self.chain_length = int(self.chain_length_var.get())
-            self.max_attempts = int(self.max_attempts_var.get())
-            self.infinite_attempts = self.infinite_var.get()
-            self.random_start = self.random_start_var.get()
-            self.reset_game()
-        except ValueError:
-            pass
+            chain_length = int(self.chain_length_var.get())
+            max_attempts = int(self.max_attempts_var.get())
+        except (ValueError, tk.TclError):
+            self.show_settings_error("Chain length and max attempts must be whole numbers.")
+            return
+        if not 2 <= chain_length <= 10:
+            self.show_settings_error("Chain length must be between 2 and 10.")
+            return
+        if not 1 <= max_attempts <= 20:
+            self.show_settings_error("Max attempts must be between 1 and 20.")
+            return
+
+        self.chain_length = chain_length
+        self.max_attempts = max_attempts
+        self.infinite_attempts = self.infinite_var.get()
+        self.random_start = self.random_start_var.get()
+        self.reset_game()
+
+    def show_settings_error(self, message):
+        self.notice_label.config(text=f"⚠ {message}")
+        if self.show_dialogs:
+            messagebox.showerror("Invalid Settings", message)
 
     def get_links(self, title):
         """Returns (actual_title, links), raising WikipediaUnavailable if a live lookup fails."""
@@ -425,22 +476,28 @@ class SixDegreesGame(tk.Frame):
         if not self.random_start and self.show_dialogs:
             prompt_title = simpledialog.askstring("Start Page", "Enter a starting Wikipedia page title:", parent=self)
             if prompt_title and prompt_title.strip():
-                start = prompt_title.strip()
+                starts = [prompt_title.strip()]
             else:
-                start = "Python (programming language)"
+                starts = ["Python (programming language)"]
         elif not self.random_start:
-            start = "Python (programming language)"
+            starts = ["Python (programming language)"]
         else:
-            seed_pages = list(FALLBACK_GRAPH.keys())
-            start = random.choice(seed_pages)
+            starts = random.sample(list(FALLBACK_GRAPH), len(FALLBACK_GRAPH))
 
         self.network_active = self.use_network
         try:
-            return self.walk_to_target(start)
+            return self.pick_game_pair(starts)
         except WikipediaUnavailable:
             # Never mix live and offline pages: play this whole game offline
             self.network_active = False
-            return self.walk_to_target(start)
+            return self.pick_game_pair(starts)
+
+    def pick_game_pair(self, starts):
+        """Starts from the first page with links, since a page with none can't be played."""
+        for start in starts:
+            if self.get_links(start)[1]:
+                return self.walk_to_target(start)
+        return self.walk_to_target(starts[0])
 
     def walk_to_target(self, start):
         curr_title, links = self.get_links(start)
@@ -485,7 +542,8 @@ class SixDegreesGame(tk.Frame):
             notice = f"⚠ Couldn't load '{curr_page}' from Wikipedia. Use Undo to go back and try again."
         else:
             if not self.current_links:
-                notice = f"'{curr_page}' has no opening links. Use Undo to try another route."
+                next_step = "Use Undo to try another route." if len(self.chain) > 1 else "Start a new game."
+                notice = f"'{curr_page}' has no opening links. {next_step}"
         self.notice_label.config(text=notice)
 
         # Update labels
@@ -500,7 +558,7 @@ class SixDegreesGame(tk.Frame):
         chain_str = " ➔ ".join(self.chain)
         self.chain_label.config(text=chain_str)
 
-        self.status_label.config(text=f"Attempts Used: {attempts_str}")
+        self.status_label.config(text=f"Attempts Used: {attempts_str}", fg="#bdc3c7")
 
         self.update_listbox_display()
 

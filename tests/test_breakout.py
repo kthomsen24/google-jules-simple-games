@@ -13,6 +13,7 @@ class TestBreakoutGame(unittest.TestCase):
         if self.game.timer_id:
             self.game.after_cancel(self.game.timer_id)
         self.game.destroy()
+        self.root.update_idletasks()
         self.root.destroy()
 
     def test_initialization(self):
@@ -85,6 +86,42 @@ class TestBreakoutGame(unittest.TestCase):
         self.assertEqual(self.game.lives, 3)
         self.assertEqual(self.game.score, 0)
         self.assertFalse(self.game.game_over)
+
+    def isolated_brick(self):
+        """Stops the game loop and leaves one brick, away from the walls and other bricks."""
+        self.game.after_cancel(self.game.timer_id)
+        self.game.timer_id = None
+        brick = self.game.bricks[9]
+        for other in self.game.bricks:
+            other["active"] = other is brick
+        return brick
+
+    def hit(self, brick, x, y, dx, dy):
+        self.game.ball_x, self.game.ball_y = x, y
+        self.game.ball_dx, self.game.ball_dy = dx, dy
+        self.game.update_state()
+        self.assertFalse(brick["active"])
+        return self.game.ball_dx, self.game.ball_dy
+
+    def test_side_hit_reverses_horizontal_direction(self):
+        brick = self.isolated_brick()
+        result = self.hit(brick, brick["x1"] - BALL_RADIUS - 1, (brick["y1"] + brick["y2"]) / 2, 4, 1)
+        self.assertEqual(result, (-4, 1))
+
+    def test_bottom_hit_reverses_vertical_direction(self):
+        brick = self.isolated_brick()
+        result = self.hit(brick, (brick["x1"] + brick["x2"]) / 2, brick["y2"] + BALL_RADIUS + 1, 1, -4)
+        self.assertEqual(result, (1, 4))
+
+    def test_top_hit_reverses_vertical_direction(self):
+        brick = self.isolated_brick()
+        result = self.hit(brick, (brick["x1"] + brick["x2"]) / 2, brick["y1"] - BALL_RADIUS - 1, 1, 4)
+        self.assertEqual(result, (1, -4))
+
+    def test_corner_hit_reverses_vertical_direction(self):
+        brick = self.isolated_brick()
+        result = self.hit(brick, brick["x1"] - BALL_RADIUS - 1, brick["y1"] - BALL_RADIUS - 1, 4, 4)
+        self.assertEqual(result, (4, -4))
 
 
 if __name__ == "__main__":

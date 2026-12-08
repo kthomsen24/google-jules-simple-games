@@ -8,7 +8,6 @@ from games.six_degrees import SixDegreesGame
 class GameLauncher(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Game Center - Select a Game")
         self.geometry("560x700")
         self.configure(bg="#1a252f")
         self.resizable(False, False)
@@ -19,6 +18,8 @@ class GameLauncher(tk.Tk):
     def show_menu(self):
         if self.current_frame:
             self.current_frame.destroy()
+
+        self.title("Game Center - Select a Game")
 
         self.current_frame = tk.Frame(self, bg="#1a252f")
         self.current_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
