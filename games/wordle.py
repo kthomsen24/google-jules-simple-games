@@ -3,7 +3,7 @@ import random
 import time
 import tkinter as tk
 from tkinter import messagebox
-from games.wordle_dictionary import LARGE_WORD_DICTIONARY
+from games.wordle_dictionary import ANSWER_WORDS, VALID_GUESSES
 
 # Default game parameters
 DEFAULT_WORD_LENGTH = 5
@@ -18,15 +18,6 @@ COLOR_BORDER = "#3a3a3c"     # Grid border color
 COLOR_SELECTED = "#3498db"   # Border color for selected slot
 COLOR_TEXT = "#ffffff"       # Standard text color
 COLOR_TEXT_MORE_INSTANCES = "#3498db" # Blue text color when secret contains more instances of letter
-
-# Simple fallback dictionary
-FALLBACK_WORD_DICTIONARY = {
-    4: ["WORD", "GAME", "PLAY", "CODE", "COOL", "FIRE", "BLUE", "STAR", "FISH", "MOON", "RAIN", "TIME", "MIND", "BEAR", "TREE"],
-    5: ["APPLE", "BRAIN", "CHAIR", "DANCE", "EAGLE", "FLAME", "GRAPE", "HOUSE", "LIGHT", "MUSIC", "PLANT", "SNAKE", "TABLE", "WATER", "WORLD", "REACT", "SMART", "FLASH", "CLOUD", "PIANO"],
-    6: ["BANANA", "CASTLE", "DRAGON", "FLOWER", "PLANET", "ROCKET", "SILVER", "SUMMER", "WINTER", "BRIDGE", "GUITAR", "PURPLE", "FOREST", "SPRING", "MONKEY"],
-    7: ["ACADEMY", "DIAMOND", "KINGDOM", "MONSTER", "PICTURE", "RAINBOW", "SUNRISE", "FREEDOM", "CAPTAIN", "PERFECT", "JOURNEY", "SILENCE", "STUDENT", "WELCOME", "SUCCESS"],
-    8: ["BUILDING", "COMPUTER", "ELEPHANT", "FOOTBALL", "MOUNTAIN", "SATELLITE", "SUNFLOWER", "TREASURE", "UNIVERSE", "BEAUTIFUL", "HOSPITAL", "LANGUAGE", "QUESTION", "STRENGTH", "TOGETHER"]
-}
 
 
 class WordleGame(tk.Frame):
@@ -67,12 +58,6 @@ class WordleGame(tk.Frame):
         for i, char in enumerate(value[:self.word_length]):
             self.current_guess_slots[i] = char.upper()
         self.update_current_row_display()
-
-    def get_word_dictionary_for_length(self, length):
-        dict_list = LARGE_WORD_DICTIONARY.get(length) or LARGE_WORD_DICTIONARY.get(str(length))
-        if not dict_list:
-            dict_list = FALLBACK_WORD_DICTIONARY.get(length, FALLBACK_WORD_DICTIONARY[5])
-        return [w.upper() for w in dict_list]
 
     def setup_ui(self):
         self.pack(fill=tk.BOTH, expand=True)
@@ -249,7 +234,7 @@ class WordleGame(tk.Frame):
             pass
 
     def select_secret_word(self):
-        candidates = self.get_word_dictionary_for_length(self.word_length)
+        candidates = ANSWER_WORDS[self.word_length]
 
         # Filter out words that have already been used in this session
         unused_candidates = [w for w in candidates if w not in self.used_solutions]
@@ -455,8 +440,7 @@ class WordleGame(tk.Frame):
         guess = "".join(self.current_guess_slots)
 
         # Check if guess is present in the internal word dictionary
-        valid_words = self.get_word_dictionary_for_length(self.word_length)
-        if guess not in valid_words:
+        if guess not in VALID_GUESSES[self.word_length]:
             msg = f"'{guess}' is not in the internal word list! Please enter a valid English word."
             self.msg_banner.config(text=msg, fg="#e74c3c")
             if self.show_dialogs:
@@ -511,22 +495,13 @@ class WordleGame(tk.Frame):
                 self.key_buttons[letter].config(bg=color)
 
     def show_game_result(self, won):
-        row_idx = min(len(self.attempts), self.max_attempts) - 1
         if won:
             msg = f"Splendid! You guessed '{self.secret_word}' in {len(self.attempts)} attempt(s)."
         else:
             msg = f"Game Over! The word was '{self.secret_word}'."
 
-        # Show message over grid container bottom or popup
-        res_label = tk.Label(
-            self,
-            text=msg,
-            font=("Helvetica", 12, "bold"),
-            fg="#2ecc71" if won else "#e74c3c",
-            bg="#121213",
-            pady=5,
-        )
-        res_label.pack(side=tk.BOTTOM, pady=5)
+        # The banner always has reserved space and is cleared by reset_game
+        self.msg_banner.config(text=msg, fg="#2ecc71" if won else "#e74c3c")
 
     def return_to_menu(self):
         self.unbind_events()

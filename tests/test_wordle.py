@@ -1,7 +1,7 @@
 import unittest
 import tkinter as tk
 from games.wordle import WordleGame, COLOR_CORRECT, COLOR_PRESENT, COLOR_ABSENT, COLOR_TEXT, COLOR_TEXT_MORE_INSTANCES, DEFAULT_WORD_LENGTH, DEFAULT_MAX_ATTEMPTS
-from games.wordle_dictionary import LARGE_WORD_DICTIONARY
+from games.wordle_dictionary import ANSWER_WORDS, VALID_GUESSES
 
 
 class TestWordleGame(unittest.TestCase):
@@ -29,8 +29,7 @@ class TestWordleGame(unittest.TestCase):
             custom_game = WordleGame(self.root, word_length=length, max_attempts=6, show_dialogs=False)
             self.assertEqual(custom_game.word_length, length)
             self.assertEqual(len(custom_game.secret_word), length)
-            dict_list = LARGE_WORD_DICTIONARY.get(length) or LARGE_WORD_DICTIONARY.get(str(length))
-            self.assertIn(custom_game.secret_word, dict_list)
+            self.assertIn(custom_game.secret_word, ANSWER_WORDS[length])
             custom_game.unbind_events()
             custom_game.destroy()
 
@@ -60,7 +59,7 @@ class TestWordleGame(unittest.TestCase):
     def test_valid_dictionary_guess_accepted(self):
         self.game.word_length = 5
         self.game.reset_game()
-        valid_guess = self.game.get_word_dictionary_for_length(5)[0]
+        valid_guess = next(w for w in ANSWER_WORDS[5] if w != self.game.secret_word)
 
         for char in valid_guess:
             self.game.process_input(char)
@@ -143,7 +142,7 @@ class TestWordleGame(unittest.TestCase):
         self.game.reset_game()
         self.game.secret_word = "APPLE"
 
-        valid_words = self.game.get_word_dictionary_for_length(5)
+        valid_words = ANSWER_WORDS[5]
         wrong_word = [w for w in valid_words if w != "APPLE"][0]
 
         # Attempt 1
@@ -158,6 +157,51 @@ class TestWordleGame(unittest.TestCase):
         self.game.process_input("ENTER")
         self.assertTrue(self.game.game_over)
         self.assertFalse(self.game.game_won)
+
+    def test_common_word_accepted_as_guess(self):
+        self.game.secret_word = "APPLE"
+        for char in "HOUSE":
+            self.game.process_input(char)
+        self.game.process_input("ENTER")
+        self.assertEqual(self.game.attempts, ["HOUSE"])
+
+    def test_obscure_word_accepted_as_guess_but_never_chosen_as_answer(self):
+        self.assertIn("KININ", VALID_GUESSES[5])
+        self.assertNotIn("KININ", ANSWER_WORDS[5])
+
+        self.game.secret_word = "APPLE"
+        for char in "KININ":
+            self.game.process_input(char)
+        self.game.process_input("ENTER")
+        self.assertEqual(self.game.attempts, ["KININ"])
+
+    def test_result_message_shown_and_cleared_on_restart(self):
+        self.game.secret_word = "APPLE"
+        self.game.current_guess = "APPLE"
+        self.game.submit_guess()
+        self.assertIn("Splendid", self.game.msg_banner.cget("text"))
+        self.assertIn("APPLE", self.game.msg_banner.cget("text"))
+
+        self.game.reset_game()
+        self.assertEqual(self.game.msg_banner.cget("text"), "")
+
+    def test_result_messages_do_not_accumulate(self):
+        labels_before = len(self.game.winfo_children())
+        for _ in range(3):
+            self.game.current_guess = self.game.secret_word
+            self.game.submit_guess()
+            self.assertIn(self.game.secret_word, self.game.msg_banner.cget("text"))
+            self.game.reset_game()
+        self.assertEqual(len(self.game.winfo_children()), labels_before)
+
+    def test_loss_message_shows_answer(self):
+        self.game.max_attempts = 1
+        self.game.rebuild_grid()
+        self.game.secret_word = "APPLE"
+        self.game.current_guess = "ABOUT"
+        self.game.submit_guess()
+        self.assertTrue(self.game.game_over)
+        self.assertIn("The word was 'APPLE'", self.game.msg_banner.cget("text"))
 
     def test_apply_custom_settings(self):
         self.game.length_var.set(7)
